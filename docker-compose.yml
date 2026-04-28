@@ -1,0 +1,77 @@
+version: "3.9"
+
+# MLForge docker-compose — spins up:
+#   - mlflow: experiment tracking server (free, local)
+#   - api: FastAPI prediction server
+#   - ui: Streamlit dashboard
+# All free. All local. No cloud needed.
+
+services:
+  mlflow:
+    image: python:3.11-slim
+    container_name: mlforge_mlflow
+    working_dir: /mlflow
+    volumes:
+      - mlflow_data:/mlflow/mlruns
+    command: >
+      bash -c "pip install mlflow --quiet &&
+               mlflow server
+               --host 0.0.0.0
+               --port 5000
+               --backend-store-uri sqlite:///mlruns/mlforge.db
+               --default-artifact-root /mlflow/mlruns"
+    ports:
+      - "5000:5000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: mlforge_api
+    env_file: .env
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./models:/app/models
+      - ./data:/app/data
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  ui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: mlforge_ui
+    env_file: .env
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - API_HOST=api
+    command: streamlit run ui/app.py --server.port 8501 --server.address 0.0.0.0
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./models:/app/models
+      - ./data:/app/data
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  mlflow_data:
+    driver: local
